@@ -19,6 +19,7 @@ def reader(name, url, password):
     spec.loader.exec_module(module)
     module.PIHOLE_BASE = url
     module.PIHOLE_PASSWORD = password
+    module._fleet_ready = asyncio.Event()
     broadcast = module._broadcast
 
     async def tagged(events):
@@ -52,6 +53,9 @@ def register_views(upstream, readers):
 
     def attach(slot, name):
         source = readers[name]
+        history = _SharedStats(source.get_fleet_history, time.monotonic)
+        history.TTL = 0  # Share in-flight reads only. A reconnect needs a fresh snapshot.
+        pending = {}
         # Upstream has two connection pools. Give the third ship its own bounded pool too.
         upstream._SSE_OPEN.setdefault(slot, set())
 
@@ -59,13 +63,30 @@ def register_views(upstream, readers):
             row = await current(name)
             return JSONResponse(row or {"node": name}, status_code=200 if row else 503)
 
+        async def seed(queue):
+            # Wait for the first live watermark, never the other way round.
+            await source._fleet_ready.wait()
+            rows = await history.get(upstream._http_client)
+            if rows and queue in source._pihole_ws_clients and not queue.full():
+                queue.put_nowait(json.dumps([dict(event, node=name) for event in rows]))
+
+        def add(queue):
+            source.add_ws_client(queue)
+            pending[queue] = asyncio.create_task(seed(queue))
+
+        def remove(queue):
+            source.remove_ws_client(queue)
+            task = pending.pop(queue, None)
+            if task is not None:
+                task.cancel()
+
         async def events(_request):
             def reset_first():
                 # _event_stream adds this queue just before calling reset.
                 if len(source._pihole_ws_clients) == 1:
                     source.reset_watermark()
 
-            return upstream._event_stream(slot, source.add_ws_client, source.remove_ws_client, reset_first)
+            return upstream._event_stream(slot, add, remove, reset_first)
 
         routes.append(Route(f"/api/pihole/{name}/stats", stats, name=f"{name}_stats"))
         routes.append(Route(f"/api/pihole/{name}/events", events, name=f"{name}_events"))

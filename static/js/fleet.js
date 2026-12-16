@@ -7,6 +7,17 @@
   const dialog = byId('fleet-options');
   const hud = byId('fleet-hud');
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const motion = byId('fleet-motion');
+  const speeds = new Map([['off', 0], ['slow', .55], ['cruise', 1], ['fast', 1.65]]);
+  const flight = window.createFleetFlight(byId('fleet-flight'));
+  const wide = window.matchMedia('(min-width: 1000px) and (min-height: 580px)');
+  const log = byId('fleet-log');
+  const recent = byId('fleet-recent');
+  const toggle = byId('fleet-recent-toggle');
+  const blocks = [];
+  const clock = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
   const fmt = new Intl.NumberFormat();
   const models = new Map([
     ['protector', PROTECTOR_BMP], ['falcon', FALCON_BMP], ['swordfish', SWORDFISH_BMP],
@@ -17,17 +28,46 @@
     el, name: el.dataset.node, color: getComputedStyle(el).getPropertyValue('--beam').trim(),
     model: ['protector', 'falcon', 'normandy'][i], key: ['ph_ship', 'ph_p2_ship', 'ph_p3_ship'][i],
     queue: [], tracks: [], socket: null, request: null, timer: null, last: null,
-    connected: false, lastStats: null, nextSpawn: 0, x: .5, y: 0,
+    connected: false, lastStats: null, nextSpawn: 0, x: .5, y: 0, bank: 0,
   }));
   const leader = byId('fleet-leader');
   const display = { client: false, domain: true, friendlies: true, crt: false, autohide: false };
-  let width, height, top, baseline, scale, idleTimer;
+  let width, height, top, baseline, scale, idleTimer, logEdge;
 
   function read(key) {
     try { return localStorage.getItem(key); } catch { return null; }
   }
   function save(key, value) {
     try { localStorage.setItem(key, value); } catch { /* Session-only in private browsing. */ }
+  }
+
+  function renderBlocks() {
+    const list = byId('fleet-blocks');
+    if (recent.hidden) {
+      list.replaceChildren();
+      return;
+    }
+    list.replaceChildren(...blocks.map(item => {
+      const row = document.createElement('li');
+      row.className = row.dataset.source = item.node;
+      const add = (tag, text) => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        el.dir = 'auto';
+        row.append(el);
+      };
+      add('b', item.node.toUpperCase());
+      add('time', clock.format(item.time));
+      if (display.domain && item.domain) add('span', item.domain);
+      if (display.client && item.client) add('small', item.client);
+      return row;
+    }));
+  }
+
+  function setPanel(open) {
+    recent.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    renderBlocks();
   }
 
   function showLatest(ship) {
@@ -56,10 +96,31 @@
       }
       showLatest(ship);
     }
+    renderBlocks();
     reveal();
   }
 
   function setup() {
+    const panelKey = () => wide.matches ? 'ph_recent_desktop' : 'ph_recent_mobile';
+    const restorePanel = () => {
+      const saved = read(panelKey());
+      setPanel(saved === null ? wide.matches : saved === 'true');
+    };
+    restorePanel();
+    toggle.addEventListener('click', () => {
+      setPanel(recent.hidden);
+      save(panelKey(), String(!recent.hidden));
+      resize();
+    });
+    wide.addEventListener('change', () => { restorePanel(); resize(); });
+    const restoreSpeed = () => {
+      const value = read('ph_fleet_motion');
+      motion.disabled = reduced.matches;
+      motion.value = reduced.matches ? 'off' : speeds.has(value) ? value : 'cruise';
+    };
+    restoreSpeed();
+    reduced.addEventListener('change', restoreSpeed);
+    motion.addEventListener('change', () => save('ph_fleet_motion', motion.value));
     let prefs;
     try { prefs = JSON.parse(read('ph_display')); } catch { /* Ignore corrupt preferences. */ }
     if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) prefs = {};
@@ -118,11 +179,11 @@
 
   function formation() {
     const wings = ships.filter(s => s.name !== leader.value);
-    const spread = Math.max(.155, Math.min(.26, 165 / width));
+    const spread = Math.max(.155, Math.min(.26, 165 / (width - logEdge)));
     for (const ship of ships) {
       ship.lead = ship.name === leader.value;
       ship.home = ship.lead ? .5 : .5 + (ship === wings[0] ? -spread : spread);
-      ship.y = baseline - (ship.lead ? Math.min((baseline - top) * .28, 27 * scale) : 0);
+      ship.restY = baseline - (ship.lead ? Math.min((baseline - top) * .28, 27 * scale) : 0);
       ship.el.dataset.lead = String(ship.lead);
     }
   }
@@ -136,7 +197,10 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const bottom = hud.getBoundingClientRect().top;
     top = byId('fleet-settings').getBoundingClientRect().bottom + 24;
-    scale = Math.max(1.25, Math.min(5, width / 185, (bottom - top) / 138));
+    const panel = log.getBoundingClientRect();
+    log.style.maxHeight = Math.max(150, bottom - panel.top - 14) + 'px';
+    logEdge = wide.matches && !recent.hidden ? panel.right + 12 : 0;
+    scale = Math.max(1.25, Math.min(5, (width - logEdge) / 185, (bottom - top) / 138));
     baseline = bottom - scale * 15 - 33;
     formation();
   }
@@ -170,6 +234,7 @@
     if (ship.request !== controller) return;
     ship.request = null;
     ship.lastStats = row;
+    byId('blocked-' + ship.name).textContent = row ? fmt.format(row.blocked) : '—';
     for (const cell of ship.el.querySelectorAll('[data-stat]')) {
       const key = cell.dataset.stat;
       const value = row?.[key];
@@ -199,9 +264,30 @@
       let events;
       try { events = JSON.parse(event.data); } catch { return; }
       if (!Array.isArray(events)) return;
+      let changed = false;
       for (const item of events) {
         if (item?.node !== ship.name || !['blocked', 'allowed'].includes(item.status)) continue;
+        if (item.status === 'blocked') {
+          const time = Number.isFinite(item.timestamp) && item.timestamp > 0 && item.timestamp < 1e10
+            ? item.timestamp * 1000 : Date.now();
+          // A reconnect snapshot can overlap the live stream. Never collapse
+          // repeated lookups of the same domain with distinct Pi-hole IDs.
+          const duplicate = blocks.some(b => b.node === ship.name && b.time === time &&
+            b.id === item.queryId && (b.id != null ||
+              (b.domain === item.domain && b.client === item.client)));
+          if (!duplicate) {
+            blocks.unshift({ node: ship.name, time, id: item.queryId, domain: item.domain, client: item.client });
+            changed = true;
+          }
+        }
+        if (item.history) continue;
         if (item.status === 'blocked' || display.friendlies) ship.queue.push(item);
+      }
+      if (changed) {
+        // The three SSE connections can deliver batches in a different order.
+        blocks.sort((a, b) => b.time - a.time || (b.id ?? 0) - (a.id ?? 0));
+        blocks.splice(20);
+        if (!recent.hidden) renderBlocks();
       }
       // The HUD is authoritative. Never replay a long queue of stale animations.
       if (ship.queue.length > 32) ship.queue.splice(0, ship.queue.length - 32);
@@ -226,10 +312,10 @@
     const blocked = item.status === 'blocked';
     const sprites = blocked ? [E0, E1, E2] : [F0, F1, F2];
     // Choose a clear entry point across the whole sky, regardless of the owner.
-    const recent = ships.flatMap(s => s.tracks.filter(t => now - t.start < 550));
-    const gap = x => Math.min(1, ...recent.map(t => Math.abs(t.x - x)));
+    const nearby = ships.flatMap(s => s.tracks.filter(t => now - t.start < 550));
+    const gap = x => Math.min(1, ...nearby.map(t => Math.abs(t.x - x)));
     let x = .08 + Math.random() * .84;
-    for (let i = 0; i < 10 && gap(x) * width < 184; i++) {
+    for (let i = 0; i < 10 && gap(x) * (width - logEdge) < 184; i++) {
       const candidate = .08 + Math.random() * .84;
       if (gap(candidate) > gap(x)) x = candidate;
     }
@@ -238,22 +324,34 @@
     ship.nextSpawn = now + (ship.queue.length > 6 ? 280 : 470);
   }
 
-  function drawShip(ship, now, i) {
-    const size = ship.lead ? scale : scale * .76;
+  const screenX = x => logEdge + x * (width - logEdge);
+  const sizeOf = ship => ship.lead ? scale : scale * .76;
+  const engines = {
+    protector: [-32.5, 32.5], enterprise: [-22.5, 22.5],
+    serenity: [-5, 5], normandy: [-12.5, 12.5], falcon: [-5], swordfish: [0], pes: [0],
+  };
+  function drawShip(ship, time, i) {
+    const size = sizeOf(ship);
     const bmp = models.get(ship.model);
-    const x = Math.round(ship.x * width);
-    const y = Math.round(ship.y);
+    const x = screenX(ship.x);
+    const y = ship.y;
     g.save();
     if (!ship.lastStats) g.globalAlpha = .4;
-    const pulse = reduced.matches ? 0 : Math.sin(now / 83 + i) * .8;
     g.translate(x, y);
+    g.rotate(ship.bank);
     g.scale(size / 5, size / 5);
     const stern = bmpH(bmp) * 2.5;
-    g.fillStyle = ship.color;
     g.shadowColor = ship.color;
-    g.shadowBlur = 12;
-    g.fillRect(-6, stern - 5, 12, 14 + pulse * 4);
-    g.shadowBlur = 0;
+    for (const jet of engines[ship.model]) {
+      const length = 11 + 3 * Math.sin(time * 13 + i + jet) + 24 * Math.abs(ship.bank);
+      g.fillStyle = ship.color;
+      g.shadowBlur = 10;
+      g.fillRect(jet - 4, stern - 3, 8, length);
+      g.shadowBlur = 0;
+      g.fillRect(jet - 2, stern + length - 3, 4, 4);
+      g.fillStyle = '#ecfbff';
+      g.fillRect(jet - 2, stern - 2, 4, length * .56);
+    }
     drawBmp(g, bmp, 0, 0, ship.color, null, 5);
     g.restore();
     g.fillStyle = ship.color;
@@ -262,19 +360,22 @@
     g.fillText((ship.lead ? '★ ' : '') + ship.name.toUpperCase(), x, y + bmpH(bmp) * size / 2 + 25);
   }
 
+  const hit = 2230;
   function drawTrack(ship, track, now, labels) {
     const age = now - track.start;
-    const hit = 2230;
-    const x = track.x * width;
+    const x = screenX(track.x);
     const end = Math.max(top + 10, baseline - 49 * scale);
     const y = top + (end - top) * Math.min(age, hit) / hit;
     const color = track.blocked ? '#ff687e' : track.cache ? '#75bfff' : '#74efbb';
     if (track.blocked && age >= hit) {
       const phase = (age - hit) / 380;
       if (phase > 1) return false;
-      g.fillStyle = color;
       g.globalAlpha = 1 - phase;
+      g.fillStyle = '#fff6db';
+      const flash = (1 - phase) ** 3 * 5 * scale;
+      g.fillRect(x - flash, y - flash, flash * 2, flash * 2);
       for (let i = 0; i < 10; i++) {
+        g.fillStyle = i % 2 ? color : '#ffc072';
         const angle = i * Math.PI / 5;
         const r = (2 + phase * (5 + i % 3)) * scale;
         g.fillRect(x + Math.sin(angle) * r, y + Math.cos(angle) * r, scale, scale);
@@ -284,8 +385,9 @@
     }
     const progress = (age - hit + 320) / 320;
     if (track.blocked && progress > 0) {
-      const from = ship.x * width;
-      const tip = ship.y - scale * 6;
+      const nose = bmpH(models.get(ship.model)) * sizeOf(ship) * .4;
+      const from = screenX(ship.x) + Math.sin(ship.bank) * nose;
+      const tip = ship.y - Math.cos(ship.bank) * nose;
       g.beginPath();
       g.moveTo(from, tip);
       g.lineTo(from + (x - from) * progress, tip + (y - tip) * progress);
@@ -310,7 +412,7 @@
     if (!lines.length) return true;
     g.font = (width < 640 ? '10' : '12') + 'px "IBM Plex Mono", monospace';
     const span = Math.min(width < 640 ? 118 : 195, Math.max(...lines.map(s => g.measureText(s).width)) + 8);
-    const tx = Math.max(span / 2 + 5, Math.min(width - span / 2 - 5, x));
+    const tx = Math.max(logEdge + span / 2 + 5, Math.min(width - span / 2 - 5, x));
     const ty = py - 4 * px - 7;
     // Keep the latest labels in the HUD even when a crowded patch has no room.
     if (ty - 14 * lines.length > top - 23 &&
@@ -325,28 +427,43 @@
     return true;
   }
 
-  let previous = 0;
+  // Flight runs on its own clock. Changing speed never retimes DNS events.
+  const course = t => .74 * Math.sin(t * .78) + .26 * Math.sin(t * 1.52 + .58);
+  let previous = 0, flightTime = 0;
   function frame(now) {
-    const dt = Math.min(60, now - previous);
+    const dt = Math.max(0, Math.min(60, now - previous));
     previous = now;
+    const speed = reduced.matches ? 0 : speeds.get(motion.value) || 0;
+    flightTime += dt * .001 * speed;
+    flight(width, height, flightTime, course(flightTime), speed);
     g.clearRect(0, 0, width, height);
     const labels = [];
-    // The entire formation follows the leader. Each wing tracks only its own events.
-    const lead = ships.find(s => s.lead);
-    const target = ship => ship.tracks.find(t => t.blocked && now - t.start < 2230)?.x ?? .5;
-    const drift = (target(lead) - .5) * .22;
-    for (const ship of ships) {
+    for (const [i, ship] of ships.entries()) {
       if (ship.queue.length && now >= ship.nextSpawn) launch(ship, now);
-      const aim = ship.home + drift + (ship.lead ? 0 : (target(ship) - .5) * .09);
+      const t = flightTime - (ship.lead ? 0 : .19 + .065 * i);
+      const drift = speed ? .084 * course(t) + .012 * Math.sin(t * 1.47 + i * 2.1) : 0;
+      const target = ship.tracks.find(track => track.blocked && now - track.start < hit);
+      const offset = target ? Math.max(-.052, Math.min(.052, (target.x - ship.home - drift) * .32)) : 0;
+      const aim = ship.home + drift + offset;
+      const bob = speed ? 1.25 * scale * Math.sin(t * 1.76 + i * 2) : 0;
+      const ease = 1 - Math.exp(-dt / 225);
+      if (reduced.matches || (!speed && !target)) {
+        ship.x = ship.home;
+        ship.y = ship.restY;
+        ship.bank = 0;
+      } else {
+        const bank = Math.max(-.21, Math.min(.21, (aim - ship.x) * 6));
+        ship.bank += (bank - ship.bank) * ease;
+        ship.x += (aim - ship.x) * ease;
+        ship.y += (ship.restY + bob - ship.y) * ease;
+      }
       if (!reduced.matches) {
-        ship.x += (aim - ship.x) * (1 - Math.exp(-dt / 320));
         ship.tracks = ship.tracks.filter(t => drawTrack(ship, t, now, labels));
       } else {
-        ship.x = ship.home;
         ship.tracks.length = 0;
       }
     }
-    ships.forEach((s, i) => drawShip(s, now, i));
+    ships.forEach((s, i) => drawShip(s, flightTime, i));
     requestAnimationFrame(frame);
   }
 
@@ -367,7 +484,10 @@
   setup();
   document.fonts.ready.then(resize);
   resize();
-  for (const ship of ships) ship.x = ship.home;
+  for (const ship of ships) {
+    ship.x = ship.home;
+    ship.y = ship.restY;
+  }
   resume();
   requestAnimationFrame(frame);
 })();

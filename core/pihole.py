@@ -29,6 +29,7 @@ _pihole_sid: str | None = None
 _pihole_auth_lock: asyncio.Lock = asyncio.Lock()
 _pihole_ws_clients: set = set()
 _pihole_last_q_time: float = 0.0
+_fleet_ready: asyncio.Event | None = None
 
 _LOGIN_TIMEOUT = 10.0
 _BACKOFF_FIRST = 2.0
@@ -263,6 +264,8 @@ async def drop_session(http_client: httpx.AsyncClient) -> None:
 def reset_watermark() -> None:
     global _pihole_last_q_time
     _pihole_last_q_time = 0.0
+    if _fleet_ready is not None:
+        _fleet_ready.clear()
 
 
 def _event_domain(q: dict) -> str:
@@ -278,8 +281,84 @@ def _event_client(client_raw) -> tuple[str, tuple[str, ...]]:
     return label, (label,)
 
 
+def _fleet_queries(rows):
+    # Pi-hole v6 uses Unix seconds. Keep fractional times and prevent
+    # malformed or millisecond values from poisoning the watermark.
+    return [q for q in rows if isinstance(q, dict)
+            and type(q.get("time")) in (int, float) and 0 < q["time"] < 10**10]
+
+
+def _query_event(q: dict, *, history=False) -> dict | None:
+    """Apply the same privacy policy to P1 live events and Fleet history."""
+    domain = _event_domain(q)
+    if _IGNORE_DOMAINS_1 and any(p.search(domain) for p in _IGNORE_DOMAINS_1):
+        return None
+    status_raw = q.get("status")
+    if isinstance(status_raw, int):
+        is_blocked = status_raw in _BLOCKED_STATUS_INT
+    else:
+        is_blocked = any(kw in str(status_raw).upper() for kw in _BLOCKED_STATUS_STR)
+    if history and not is_blocked:
+        return None
+    client_label, client_ids = _event_client(q.get("client", {}))
+    if _IGNORE_CLIENTS_1 and any(
+        p.search(c) for p in _IGNORE_CLIENTS_1 for c in client_ids if c
+    ):
+        return None
+    if not is_blocked:
+        if isinstance(status_raw, int):
+            is_cache = status_raw in _CACHE_STATUS_INT
+        else:
+            is_cache = any(kw in str(status_raw).upper() for kw in _CACHE_STATUS_STR)
+        source = "cache" if is_cache else "upstream"
+    else:
+        source = "blocked"
+    event = {
+        "domain": public_domain(domain),
+        "status": "blocked" if is_blocked else "allowed",
+        "source": source,
+        "client": "" if HIDE_CLIENT else client_label,
+    }
+    if _fleet_ready is not None:
+        event["timestamp"] = q["time"]
+        if type(q.get("id")) is int and q["id"] >= 0:
+            event["queryId"] = q["id"]
+        if history:
+            event["history"] = True
+    return event
+
+
+async def get_fleet_history(http_client: httpx.AsyncClient) -> list[dict]:
+    """Read recent blocks without changing the live watermark or session."""
+    if _fleet_ready is None or _pihole_sid is None:
+        return []
+    try:
+        resp = await http_client.get(
+            # Leave room for ignored domains and clients before the 20-row cap.
+            f"{PIHOLE_BASE}/queries", params={"upstream": "blocklist", "length": 50},
+            headers={"X-FTL-SID": _pihole_sid} if _pihole_sid else {},
+            timeout=3.0,
+        )
+        if resp.status_code != 200:
+            return []
+        body = resp.json()
+        rows = _fleet_queries(body.get("queries") or body.get("data") or [])
+        events = []
+        for row in sorted(rows, key=lambda q: q["time"], reverse=True):
+            event = _query_event(row, history=True)
+            if event is not None:
+                events.append(event)
+                if len(events) == 20:
+                    break
+        return events
+    except Exception:
+        logger.debug("Fleet history unavailable")
+        return []
+
+
 async def query_poller(http_client: httpx.AsyncClient) -> None:
     global _pihole_last_q_time
+    page = "length=100" if _fleet_ready is not None else "limit=50"
     while True:
         await asyncio.sleep(0.5)
         if not _pihole_ws_clients:
@@ -289,7 +368,7 @@ async def query_poller(http_client: httpx.AsyncClient) -> None:
                 continue
 
             resp = await http_client.get(
-                f"{PIHOLE_BASE}/queries?limit=50",
+                f"{PIHOLE_BASE}/queries?{page}",
                 headers={"X-FTL-SID": _pihole_sid} if _pihole_sid else {},
                 timeout=1.5,
             )
@@ -301,6 +380,9 @@ async def query_poller(http_client: httpx.AsyncClient) -> None:
 
             body = resp.json()
             queries = body.get("queries") or body.get("data") or []
+            if _fleet_ready is not None:
+                queries = _fleet_queries(queries)
+                _fleet_ready.set()
             if not queries:
                 if _pihole_last_q_time == 0.0:
                     _pihole_last_q_time = _EMPTY_LOG
@@ -315,35 +397,9 @@ async def query_poller(http_client: httpx.AsyncClient) -> None:
 
             _pihole_last_q_time = max(q.get("time", 0) for q in new_qs)
 
-            events: list[dict] = []
-            for q in new_qs[:20]:
-                domain = _event_domain(q)
-                if _IGNORE_DOMAINS_1 and any(p.search(domain) for p in _IGNORE_DOMAINS_1):
-                    continue
-                status_raw = q.get("status")
-                if isinstance(status_raw, int):
-                    is_blocked = status_raw in _BLOCKED_STATUS_INT
-                else:
-                    is_blocked = any(kw in str(status_raw).upper() for kw in _BLOCKED_STATUS_STR)
-                client_label, client_ids = _event_client(q.get("client", {}))
-                if _IGNORE_CLIENTS_1 and any(
-                    p.search(c) for p in _IGNORE_CLIENTS_1 for c in client_ids if c
-                ):
-                    continue
-                if not is_blocked:
-                    if isinstance(status_raw, int):
-                        is_cache = status_raw in _CACHE_STATUS_INT
-                    else:
-                        is_cache = any(kw in str(status_raw).upper() for kw in _CACHE_STATUS_STR)
-                    source = "cache" if is_cache else "upstream"
-                else:
-                    source = "blocked"
-                events.append({
-                    "domain": public_domain(domain),
-                    "status": "blocked" if is_blocked else "allowed",
-                    "source": source,
-                    "client": "" if HIDE_CLIENT else client_label,
-                })
+            # Fleet must keep blocks beyond the first 20 rows of busy batches.
+            batch = new_qs[:100] if _fleet_ready is not None else new_qs[:20]
+            events = [event for q in batch if (event := _query_event(q)) is not None]
             await _broadcast(events)
 
         except asyncio.CancelledError:

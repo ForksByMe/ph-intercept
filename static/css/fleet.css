@@ -2,7 +2,7 @@
 .rpi1 { --beam: #65ecff; }
 .rpi2 { --beam: #ffbf63; }
 .rpi3 { --beam: #bca2ff; }
-#bg-image, #starfield, #fleet, #pihole-canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+#bg-image, #starfield, #fleet-flight, #fleet, #pihole-canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
 #bg-image { object-fit: cover; }
 #fleet {
   background: linear-gradient(180deg, #020611cf, transparent 20%, transparent 64%, #030711aa);
@@ -28,6 +28,45 @@ button, select { background: #0b1528df; border: 1px solid var(--line); border-ra
 button { min-height: 40px; padding: 0 14px; gap: .6em; pointer-events: auto; font-size: 13px; }
 button:hover, select:hover { border-color: #65ecff; }
 :focus-visible { outline: 2px solid #65ecff; outline-offset: 2px; }
+#fleet-log {
+  position: absolute; left: 3vw; top: max(72px, calc(env(safe-area-inset-top) + 56px));
+  display: flex; flex-direction: column; border-radius: 12px; border: 1px solid var(--line);
+  background: #071022e8; max-width: 94vw;
+}
+#fleet-recent-toggle { border: 0; background: none; }
+#fleet-recent-toggle:hover { color: #a1eaff; }
+#fleet-recent-toggle svg:last-child { margin-left: auto; }
+#fleet-recent-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+#fleet-recent:not([hidden]) {
+  display: flex; flex-direction: column; min-height: 0; width: min(94vw - 2px, clamp(240px, 20vw, 306px));
+}
+#fleet-recent dl {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; padding: 9px 0;
+  background: #7eacff0a; border-block: 1px solid var(--line);
+}
+#fleet-recent dl div { display: block; min-width: 0; text-align: center; }
+#fleet-recent dl div + div { border-left: 1px solid var(--line); }
+#fleet-recent dt, #fleet-blocks b { color: var(--beam); font-size: 11px; letter-spacing: .06em; }
+#fleet-recent dd { font-size: 14px; }
+#fleet-blocks {
+  list-style: none; padding: 0 14px; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: #476080 transparent; user-select: text;
+}
+#fleet-blocks:empty::after {
+  content: "Waiting for blocked queries"; display: block; padding: 20px 0;
+  font-size: 12px; text-align: center; color: var(--sub);
+}
+#fleet-blocks li {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 10px 0;
+  font-size: 12px; line-height: 1.35; overflow-wrap: anywhere;
+}
+#fleet-blocks li + li { border-top: 1px solid var(--line); }
+#fleet-blocks time, #fleet-blocks small { font-size: 11px; color: var(--sub); }
+#fleet-blocks span, #fleet-blocks small { grid-column: 1/-1; }
+#fleet-blocks b::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  margin-right: 7px; background: currentColor;
+}
 #fleet-hud {
   position: absolute; bottom: max(2vh, var(--sab)); left: 50%; width: min(94vw, 1200px);
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 12px 0;
@@ -82,8 +121,8 @@ input { accent-color: #65ecff; width: 20px; height: 20px; }
 @media (max-width: 680px) {
   #fleet-hud { padding: 7px 0; }
   section { row-gap: 2px; }
-  dl { display: grid; grid-template-columns: 1fr; gap: 1px; }
-  dl div { display: flex; align-items: center; justify-content: space-between; }
+  #fleet-hud dl { display: grid; grid-template-columns: 1fr; gap: 1px; }
+  #fleet-hud dl div { display: flex; align-items: center; justify-content: space-between; }
   dd { font-size: 11px; }
   .latest { display: grid; grid-template-columns: 1fr; gap: 0; min-height: 2.6em; }
   .status { font-size: 8px; }
@@ -91,9 +130,14 @@ input { accent-color: #65ecff; width: 20px; height: 20px; }
   .ship { min-height: 27px; }
   header { top: max(8px, env(safe-area-inset-top)); }
   #fleet-settings { padding: 0 10px; }
+  #fleet-log { top: max(56px, calc(env(safe-area-inset-top) + 48px)); }
+  #fleet-recent:not([hidden]) { width: min(88vw, 320px); }
 }
 @media (max-height: 500px) {
   header { top: 4px; }
+  #fleet-log { top: 50px; }
+  #fleet-recent-toggle { min-height: 30px; }
+  #fleet-recent dl { padding: 4px 0; }
   #fleet-hud { bottom: var(--sab); padding: 3px 0; }
   section { row-gap: 0; }
   .latest { display: none; }

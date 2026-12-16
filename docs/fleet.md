@@ -16,6 +16,29 @@ or change backgrounds and sky regions. These preferences stay in your browser.
 Client labels default to off unless already enabled in this browser.
 The **Client** and **Domain** switches cannot override server privacy settings.
 
+**Recent blocks** shows up to 20 blocked queries across all three feeds, newest
+first. Each entry keeps its Pi-hole ID and local time in the browser's time
+zone. Repeated queries for one domain remain separate events. The three
+counters above the list come from the individual Pi-hole statistics APIs.
+The panel starts collapsed on smaller screens. It keeps receiving updates
+while collapsed, and remembers the panel preference separately for small and
+large screens. Query details are never written to browser storage.
+
+On connection or reconnection each reader requests the latest 50 blocked
+queries, applies the usual privacy and exclusion rules, then sends up to 20
+entries through the existing event stream. The browser merges them with new
+events without replaying historical interceptions. If history is unavailable,
+the live feed still works. A hidden tab disconnects and reconnects when visible.
+Busy systems can exceed the 100-query live polling window, so use the Pi-hole
+query log for a complete history.
+
+**Flight speed** controls the formation's idle motion and the moving layers
+in **Starfield** and **Nebula**. The default is **Cruise**. Choose **Slow**,
+**Fast** or **Off** to adjust it. Flight speed leaves query timing unchanged.
+Only a live blocked query triggers a shot from the corresponding ship.
+The system's reduced-motion setting disables flight and moving contacts
+while preserving the list and statistics.
+
 Use the image built from this branch. Leave `PH_FLEET` unset for the original
 single- and two-player modes. For the fleet view set the following environment
 variables and mount a read-only JSON secret at `/run/secrets/pihole-apps`.

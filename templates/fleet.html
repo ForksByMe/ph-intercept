@@ -12,6 +12,7 @@
   {% set nodes = ['rpi1', 'rpi2', 'rpi3'] %}
   <img id="bg-image" hidden alt="" {% if bg_config.bg_image %}src="{{ bg_config.bg_image | e }}"{% endif %}>
   <canvas id="starfield" aria-hidden="true"></canvas>
+  <canvas id="fleet-flight" aria-hidden="true" hidden></canvas>
   <main id="fleet" aria-label="PH-Intercept · Three Pi-hole servers">
     <canvas id="pihole-canvas" aria-hidden="true"></canvas>
     <header>
@@ -22,6 +23,27 @@
         </svg> Settings
       </button>
     </header>
+    <aside id="fleet-log" aria-label="Blocked traffic">
+      <button id="fleet-recent-toggle" aria-expanded="false" aria-controls="fleet-recent">
+        <svg width="17" height="18" viewBox="0 0 18 20" fill="none" stroke="#ff8598" stroke-width="1.6" aria-hidden="true">
+          <path d="M9 1 1.5 4v5c0 4 3 8 7.5 10 4.5-2 7.5-6 7.5-10V4zM5.5 10h7"/>
+        </svg>
+        Recent blocks
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="m1 4 5 5 5-5"/>
+        </svg>
+      </button>
+      <div id="fleet-recent" hidden>
+        <dl aria-label="Blocked queries reported by each Pi-hole">
+          {% for name in nodes %}
+          <div class="{{ name }}">
+            <dt>{{ name | upper }}</dt><dd id="blocked-{{ name }}">—</dd>
+          </div>
+          {% endfor %}
+        </dl>
+        <ol id="fleet-blocks" tabindex="0" aria-label="Last 20 blocks received, newest first"></ol>
+      </div>
+    </aside>
     <aside id="fleet-hud" aria-label="Individual Pi-hole statistics">
       {% for name in nodes %}
       <section data-node="{{ name }}" class="{{ name }}" aria-label="{{ name | upper }}">
@@ -46,6 +68,14 @@
     </form>
     <fieldset>
       <legend>Formation</legend>
+      <label>Flight speed
+        <select id="fleet-motion">
+          <option value="off">Off</option>
+          <option value="slow">Slow</option>
+          <option value="cruise" selected>Cruise</option>
+          <option value="fast">Fast</option>
+        </select>
+      </label>
       <label>Lead ship <select id="fleet-leader">
         {% for name in nodes %}<option value="{{ name }}">{{ name | upper }}</option>{% endfor %}
       </select></label>
@@ -80,6 +110,7 @@
   <script src="/static/js/bg-outrun.js"></script>
   <script src="/static/js/game-bitmaps.js"></script>
   <script src="/static/js/fleet-background.js"></script>
+  <script src="/static/js/fleet-flight.js"></script>
   <script src="/static/js/fleet.js"></script>
 </body>
 </html>
