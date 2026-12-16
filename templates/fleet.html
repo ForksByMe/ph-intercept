@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PH-Intercept · Fleet</title>
+  <link rel="icon" href="/static/icons/favicon.ico">
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <link rel="stylesheet" href="/static/css/fleet.css">
+</head>
+<body>
+  <canvas id="starfield" aria-hidden="true"></canvas>
+  <main id="fleet" aria-label="PH-Intercept · Three Pi-hole servers">
+    <canvas id="pihole-canvas" aria-hidden="true"></canvas>
+    {% for name in ['rpi1', 'rpi2', 'rpi3'] %}
+    <section data-node="{{ name }}" aria-labelledby="name-{{ name }}">
+      <header>
+        <h2 id="name-{{ name }}"><img src="/static/icons/pihole.svg" alt="Pi-hole">{{ name|upper }}</h2>
+        <span class="status" role="status">Connecting</span>
+      </header>
+      <dl>
+        <div><dt>Queries</dt><dd data-stat="queries">—</dd></div>
+        <div><dt>Blocked</dt><dd data-stat="blocked">—</dd></div>
+        <div><dt>Rate</dt><dd data-stat="percent">—</dd></div>
+      </dl>
+      <footer>
+        <span class="domain" dir="auto">Awaiting traffic</span>
+        <span class="client" dir="auto"></span>
+      </footer>
+    </section>
+    {% endfor %}
+  </main>
+  <script>window.BG_CONFIG = {{ bg_config | tojson }}; window._bgMode = "starfield";</script>
+  <script src="/static/js/star-catalog.js"></script>
+  <script src="/static/js/planets.js"></script>
+  <script src="/static/js/transients.js"></script>
+  <script src="/static/js/dso-render.js"></script>
+  <script src="/static/js/starfield-lite.js"></script>
+  <script src="/static/js/game-bitmaps.js"></script>
+  <script src="/static/js/fleet.js"></script>
+</body>
+</html>

@@ -205,6 +205,10 @@ Then use the [Quick Start](#quick-start) compose file, replacing its `image:` li
 
 ---
 
+## Three Pi-hole servers
+
+See [Fleet mode](docs/fleet.md) for a single read-only board with three ships and independent feeds in this fork.
+
 ## Configuration
 
 All configuration is via environment variables in `compose.yaml`.

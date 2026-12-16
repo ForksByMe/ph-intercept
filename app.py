@@ -438,11 +438,14 @@ async def _await_settled(target, seconds: float = 3.0) -> None:
             pass
 
 
+FLEET_ENABLED = os.getenv("PH_FLEET", "").lower() == "true"
+
+
 async def index(request: Request) -> HTMLResponse:
     preset = SKY_PRESETS.get(SKY_PRESET, SKY_PRESETS["summer_triangle"])
     await _await_settled(_P1)
     await _await_settled(_P2)
-    return templates.TemplateResponse(request, "index.html", {
+    return templates.TemplateResponse(request, "fleet.html" if FLEET_ENABLED else "index.html", {
         "bg_mode": BG_MODE,
         "provider": _side_provider(1),
         "p2_provider": _side_provider(2),
@@ -652,3 +655,9 @@ app = Starlette(
     ],
 )
 app.add_middleware(ResponseHeaderMiddleware)
+
+
+if FLEET_ENABLED:
+    from core import fleet
+
+    query_poller, drop_session = fleet.configure(sys.modules[__name__])
